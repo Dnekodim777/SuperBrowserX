@@ -1108,7 +1108,7 @@ function setInstances(count){
 }
 
 function resize(){
-  const dpr=Math.min(window.devicePixelRatio||1,1.5);
+  const dpr=Math.min(window.devicePixelRatio||1,2.0);
   const w=Math.max(1,Math.floor(canvas.clientWidth*dpr));
   const h=Math.max(1,Math.floor(canvas.clientHeight*dpr));
   if(canvas.width!==w||canvas.height!==h){
@@ -1123,7 +1123,7 @@ gl.enable(gl.DEPTH_TEST);
 gl.enable(gl.CULL_FACE);
 gl.clearColor(0.035,0.055,0.09,1);
 
-const counts=[120,400,900];
+const counts=[900,1800,3600];
 const stageNames=['سبک','متوسط','سنگین'];
 const stageDuration=20000;
 let running=false,raf=0;
@@ -1145,12 +1145,15 @@ function resetStage(now){
 
 function finishStage(){
   const sorted=frameTimes.slice().sort((a,b)=>a-b);
-  const p95=sorted.length?sorted[Math.min(sorted.length-1,Math.floor(sorted.length*0.95))]:0;
+  const p95=sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*0.95))]:0;
+  const p99=sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*0.99))]:0;
+  const low1=p99>0?1000/p99:0;
   const avg=frames/(stageDuration/1000);
   reports.push(
     stageNames[stage]+': میانگین '+avg.toFixed(1)+' FPS'
     +' | کمینه '+(Number.isFinite(minFps)?minFps.toFixed(1):'نامشخص')+' FPS'
     +' | P95 '+p95.toFixed(1)+' ms'
+    +' | 1% Low '+low1.toFixed(1)+' FPS'
     +' | فریم طولانی '+longFrames
   );
 }
