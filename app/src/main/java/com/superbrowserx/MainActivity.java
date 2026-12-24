@@ -30,6 +30,11 @@ public class MainActivity extends Activity {
     private final ArrayList<BrowserTab> tabs = new ArrayList<>();
     private int currentTab = -1;
 
+    private View fullscreenView;
+    private WebChromeClient.CustomViewCallback fullscreenCallback;
+    private int fullscreenOwnerTab = -1;
+    private int savedSystemUiVisibility;
+
     private static class BrowserTab {
         WebView web;
         String title = "تب جدید";
@@ -233,6 +238,45 @@ public class MainActivity extends Activity {
 
         web.setWebChromeClient(new WebChromeClient() {
             @Override
+            public void onShowCustomView(
+                View view, CustomViewCallback callback) {
+
+                if (fullscreenView != null) {
+                    callback.onCustomViewHidden();
+                    return;
+                }
+
+                fullscreenView = view;
+                fullscreenCallback = callback;
+                fullscreenOwnerTab = tabs.indexOf(tab);
+
+                savedSystemUiVisibility =
+                    getWindow().getDecorView().getSystemUiVisibility();
+
+                webContainer.setVisibility(View.GONE);
+                root.setVisibility(View.GONE);
+
+                getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                );
+
+                getWindow().addContentView(
+                    view,
+                    new FrameLayout.LayoutParams(
+                        -1, -1, Gravity.CENTER));
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitFullscreen();
+            }
+
+            @Override
             public void onProgressChanged(WebView view, int progress) {
                 if (getCurrentTab() == tab) {
                     pageStatus.setText("بارگذاری: " + progress + "%");
@@ -287,6 +331,10 @@ public class MainActivity extends Activity {
 
     private void switchTab(int index) {
         if (index < 0 || index >= tabs.size()) return;
+
+        if (fullscreenView != null && fullscreenOwnerTab != index) {
+            exitFullscreen();
+        }
 
         webContainer.removeAllViews();
         currentTab = index;
@@ -441,6 +489,10 @@ public class MainActivity extends Activity {
     private void closeTab(int index) {
         if (index < 0 || index >= tabs.size()) return;
 
+        if (fullscreenView != null && fullscreenOwnerTab == index) {
+            exitFullscreen();
+        }
+
         if (tabs.size() == 1) {
             switchTab(index);
             goHome();
@@ -529,8 +581,40 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void exitFullscreen() {
+        if (fullscreenView == null) return;
+
+        View oldView = fullscreenView;
+        WebChromeClient.CustomViewCallback callback =
+            fullscreenCallback;
+
+        fullscreenView = null;
+        fullscreenCallback = null;
+        fullscreenOwnerTab = -1;
+
+        if (oldView.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) oldView.getParent())
+                .removeView(oldView);
+        }
+
+        getWindow().getDecorView().setSystemUiVisibility(
+            savedSystemUiVisibility);
+
+        root.setVisibility(View.VISIBLE);
+        webContainer.setVisibility(View.VISIBLE);
+
+        if (callback != null) {
+            callback.onCustomViewHidden();
+        }
+    }
+
     @Override
     public void onBackPressed() {
+        if (fullscreenView != null) {
+            exitFullscreen();
+            return;
+        }
+
         BrowserTab tab = getCurrentTab();
         if (tab != null && tab.web.canGoBack()) {
             tab.web.goBack();
@@ -541,6 +625,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (fullscreenView != null) {
+            exitFullscreen();
+        }
+
         for (BrowserTab tab : tabs) {
             tab.web.stopLoading();
             tab.web.destroy();
