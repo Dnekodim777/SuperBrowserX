@@ -139,7 +139,14 @@ public class MainActivity extends Activity {
         // Tabs
         tabStrip = horizontal();
         tabStrip.setPadding(8, 5, 8, 7);
-        root.addView(tabStrip);
+        android.widget.HorizontalScrollView tabScroll =
+            new android.widget.HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.setFillViewport(false);
+        tabScroll.addView(tabStrip,
+            new android.widget.HorizontalScrollView.LayoutParams(-2, -2));
+        root.addView(tabScroll,
+            new LinearLayout.LayoutParams(-1, 48));
 
         // Page status
         pageStatus = text("آماده", 11, MUTED);
@@ -307,25 +314,38 @@ public class MainActivity extends Activity {
             final int index = i;
             BrowserTab tab = tabs.get(i);
 
-            TextView item = text(
-                (i == currentTab ? "● " : "") +
-                (tab.title.length() > 13 ?
-                    tab.title.substring(0, 13) + "…" : tab.title),
-                12, i == currentTab ? ACCENT : WHITE);
-
-            item.setSingleLine(true);
+            LinearLayout item = horizontal();
             item.setBackground(shape(
                 i == currentTab ? PANEL : BG, 18));
-            item.setPadding(12, 9, 12, 9);
-            item.setOnClickListener(v -> switchTab(index));
+            item.setPadding(5, 2, 5, 2);
 
-            LinearLayout.LayoutParams p =
-                new LinearLayout.LayoutParams(0, 38, 1);
-            p.setMargins(3, 0, 3, 0);
-            tabStrip.addView(item, p);
+            TextView title = text(
+                (i == currentTab ? "● " : "") +
+                (tab.title.length() > 16 ?
+                    tab.title.substring(0, 16) + "…" : tab.title),
+                12, i == currentTab ? ACCENT : WHITE);
+            title.setSingleLine(true);
+            title.setPadding(8, 0, 8, 0);
+            title.setOnClickListener(v -> switchTab(index));
+
+            item.addView(title,
+                new LinearLayout.LayoutParams(112, 36));
+
+            TextView close = text("×", 19, MUTED);
+            close.setBackground(shape(BG, 18));
+            close.setOnClickListener(v -> closeTab(index));
+            item.addView(close,
+                new LinearLayout.LayoutParams(32, 32));
+
+            LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(-2, 38);
+            params.setMargins(3, 0, 3, 0);
+            tabStrip.addView(item, params);
         }
 
-        if (tabCounter != null) tabCounter.setText("" + tabs.size());
+        if (tabCounter != null) {
+            tabCounter.setText(String.valueOf(tabs.size()));
+        }
     }
 
     private void navigate(String input) {
@@ -415,20 +435,35 @@ public class MainActivity extends Activity {
     }
 
     private void closeCurrentTab() {
-        if (tabs.size() <= 1) {
+        closeTab(currentTab);
+    }
+
+    private void closeTab(int index) {
+        if (index < 0 || index >= tabs.size()) return;
+
+        if (tabs.size() == 1) {
+            switchTab(index);
             goHome();
             return;
         }
 
-        BrowserTab tab = getCurrentTab();
-        if (tab == null) return;
+        BrowserTab tab = tabs.remove(index);
 
-        webContainer.removeView(tab.web);
-        tabs.remove(currentTab);
-        tab.web.stopLoading();
-        tab.web.destroy();
+        if (index < currentTab) {
+            currentTab--;
+        } else if (index == currentTab) {
+            currentTab = Math.min(index, tabs.size() - 1);
+        }
 
-        currentTab = Math.min(currentTab, tabs.size() - 1);
+        if (tab.web != null) {
+            if (tab.web.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) tab.web.getParent())
+                    .removeView(tab.web);
+            }
+            tab.web.stopLoading();
+            tab.web.destroy();
+        }
+
         switchTab(currentTab);
     }
 
