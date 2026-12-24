@@ -1040,6 +1040,62 @@ try{
 
 gl.useProgram(program);
 
+// GPU timer: asynchronous WebGL2 measurements
+const gpuTimerExt=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+let gpuActiveQuery=null;
+let gpuQueries=[];
+let gpuTimesByStage=[[],[],[]];
+let gpuSkippedByStage=[0,0,0];
+let gpuFrameCounter=0;
+
+function pollGpuQueries(){
+  if(!gpuTimerExt)return;
+
+  if(gl.getParameter(gpuTimerExt.GPU_DISJOINT_EXT)){
+    for(const item of gpuQueries){
+      if(Number.isInteger(item.stage)&&item.stage>=0&&item.stage<gpuSkippedByStage.length){
+        gpuSkippedByStage[item.stage]++;
+      }
+      gl.deleteQuery(item.query);
+    }
+    gpuQueries=[];
+    return;
+  }
+
+  for(let i=gpuQueries.length-1;i>=0;i--){
+    const item=gpuQueries[i];
+    if(gl.getQueryParameter(item.query,gl.QUERY_RESULT_AVAILABLE)){
+      const ns=gl.getQueryParameter(item.query,gl.QUERY_RESULT);
+      if(Number.isInteger(item.stage)&&item.stage>=0&&item.stage<gpuTimesByStage.length&&Number.isFinite(ns)&&ns>0){
+        gpuTimesByStage[item.stage].push(ns/1000000);
+      }
+      gl.deleteQuery(item.query);
+      gpuQueries.splice(i,1);
+    }
+  }
+}
+
+function beginGpuMeasurement(){
+  if(!gpuTimerExt||gpuActiveQuery||gpuQueries.length>=8)return;
+
+  gpuFrameCounter++;
+  if(gpuFrameCounter%6!==0)return;
+
+  const q=gl.createQuery();
+  if(!q)return;
+
+  gpuActiveQuery=q;
+  gl.beginQuery(gpuTimerExt.TIME_ELAPSED_EXT,q);
+}
+
+function endGpuMeasurement(){
+  if(!gpuActiveQuery)return;
+
+  gl.endQuery(gpuTimerExt.TIME_ELAPSED_EXT);
+  gpuQueries.push({query:gpuActiveQuery,stage:stage});
+  gpuActiveQuery=null;
+}
+
 const faces=[
  [0,1,2,3,[1.0,0.25,0.12]],
  [5,4,7,6,[0.15,0.65,1.0]],
@@ -1131,6 +1187,7 @@ let stage=0,stageStart=0,lastFrame=0;
 let frames=0,longFrames=0;
 let frameTimes=[],bucketFrames=0,bucketStart=0,minFps=Infinity;
 let reports=[];
+let stageClosing=false,stageCloseStarted=0;
 
 function resetStage(now){
   frames=0;
@@ -1139,11 +1196,24 @@ function resetStage(now){
   bucketFrames=0;
   bucketStart=now;
   minFps=Infinity;
+
+  gpuFrameCounter=0;
+
+  // Keep pending queries alive across stage boundaries.
+  // Each query carries its original stage identifier.
   setInstances(counts[stage]);
   status.textContent='مرحله '+(stage+1)+'/3: بار '+stageNames[stage]+' ('+counts[stage]+' مکعب)';
 }
 
 function finishStage(){
+  pollGpuQueries();
+
+  const gpuSorted=gpuTimesByStage[stage].slice().sort((a,b)=>a-b);
+  const gpuAvg=gpuSorted.length
+    ?gpuSorted.reduce((a,b)=>a+b,0)/gpuSorted.length:0;
+  const gpuP95=gpuSorted.length
+    ?gpuSorted[Math.min(gpuSorted.length-1,Math.floor((gpuSorted.length-1)*0.95))]:0;
+
   const sorted=frameTimes.slice().sort((a,b)=>a-b);
   const p95=sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*0.95))]:0;
   const p99=sorted.length?sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*0.99))]:0;
@@ -1155,6 +1225,14 @@ function finishStage(){
     +' | P95 '+p95.toFixed(1)+' ms'
     +' | 1% Low '+low1.toFixed(1)+' FPS'
     +' | فریم طولانی '+longFrames
+    +' | GPU '+(gpuTimerExt
+      ?(gpuSorted.length
+        ?gpuAvg.toFixed(2)+' ms avg / '+gpuP95.toFixed(2)+' ms P95'
+        :'نمونه معتبر ندارد')
+      :'پشتیبانی نمی‌شود')
+    +' | نمونه GPU '+gpuSorted.length
+    +' | حذف‌شده '+gpuSkippedByStage[stage]
+    +' | معلق '+gpuQueries.filter(item=>item.stage===stage).length
   );
 }
 
@@ -1171,14 +1249,32 @@ function complete(){
 function frame(now){
   if(!running)return;
 
-  while(now-stageStart>=stageDuration && running){
+  if(!stageClosing && now-stageStart>=stageDuration){
+    stageClosing=true;
+    stageCloseStarted=now;
+  }
+
+  if(stageClosing){
+    pollGpuQueries();
+
+    const pendingForStage=gpuQueries.some(item=>item.stage===stage);
+
+    // Wait up to 750 ms for this stage's GPU timer results.
+    if(pendingForStage && now-stageCloseStarted<750){
+      raf=requestAnimationFrame(frame);
+      return;
+    }
+
     finishStage();
     stage++;
     if(stage>=3){
       complete();
       return;
     }
-    stageStart+=stageDuration;
+
+    stageClosing=false;
+    stageStart=now;
+    lastFrame=0;
     resetStage(stageStart);
   }
 
@@ -1207,10 +1303,14 @@ function frame(now){
       +' | '+canvas.width+'×'+canvas.height;
   }
 
+  pollGpuQueries();
+
   resize();
+  beginGpuMeasurement();
   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform1f(timeLoc,(now-stageStart)/1000);
   gl.drawArraysInstanced(gl.TRIANGLES,0,36,counts[stage]);
+  endGpuMeasurement();
 
   raf=requestAnimationFrame(frame);
 }
@@ -1218,6 +1318,16 @@ function frame(now){
 startButton.addEventListener('click',()=>{
   if(running)return;
   reports=[];
+  stageClosing=false;
+  stageCloseStarted=0;
+
+  // Discard pending GPU samples from the previous run.
+  gpuQueries.forEach(item=>gl.deleteQuery(item.query));
+  gpuQueries=[];
+  gpuActiveQuery=null;
+  gpuTimesByStage=[[],[],[]];
+  gpuSkippedByStage=[0,0,0];
+
   stage=0;
   lastFrame=0;
   stageStart=performance.now();
@@ -1233,6 +1343,15 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden && running){
     running=false;
     cancelAnimationFrame(raf);
+    if(gpuActiveQuery){
+      try{gl.endQuery(gpuTimerExt.TIME_ELAPSED_EXT);}catch(e){}
+      try{gl.deleteQuery(gpuActiveQuery);}catch(e){}
+      gpuActiveQuery=null;
+    }
+    gpuQueries.forEach(item=>{
+      try{gl.deleteQuery(item.query);}catch(e){}
+    });
+    gpuQueries=[];
     status.textContent='آزمون متوقف شد؛ تب در پس‌زمینه قرار گرفت.';
     startButton.disabled=false;
     startButton.textContent='شروع دوباره';
@@ -1243,6 +1362,8 @@ canvas.addEventListener('webglcontextlost',e=>{
   e.preventDefault();
   running=false;
   cancelAnimationFrame(raf);
+  gpuActiveQuery=null;
+  gpuQueries=[];
   status.textContent='اتصال گرافیکی WebGL از دست رفت؛ آزمون متوقف شد.';
   startButton.disabled=false;
   startButton.textContent='شروع دوباره';
