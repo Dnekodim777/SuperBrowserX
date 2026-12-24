@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.database.Cursor;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.ClipData;
+
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -42,6 +45,10 @@ public class MainActivity extends Activity {
     private int fullscreenOwnerTab = -1;
     private int savedSystemUiVisibility;
     private final Handler downloadHandler = new Handler(Looper.getMainLooper());
+    private static final int FILE_CHOOSER_REQUEST = 7101;
+    private ValueCallback<Uri[]> fileChooserCallback;
+    private WebChromeClient.FileChooserParams activeFileChooserParams;
+
 
     private static class BrowserTab {
         WebView web;
@@ -279,6 +286,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 tab.url = url;
                 tab.title = view.getTitle() == null ? url : view.getTitle();
+                saveHistory(tab.title, url);
 
                 if (getCurrentTab() == tab) {
                     address.setText(url);
@@ -303,9 +311,39 @@ public class MainActivity extends Activity {
                     pageStatus.setText("گواهی امنیتی نامعتبر؛ اتصال لغو شد");
                 }
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                RenderProcessGoneDetail detail) {
+                return recoverCrashedTab(tab, view);
+            }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view,
+                ValueCallback<Uri[]> callback,
+                FileChooserParams params) {
+                if (fileChooserCallback != null) {
+                    fileChooserCallback.onReceiveValue(null);
+                }
+                fileChooserCallback = callback;
+                activeFileChooserParams = params;
+                try {
+                    Intent intent = params.createIntent();
+                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception e) {
+                    fileChooserCallback = null;
+                    activeFileChooserParams = null;
+                    callback.onReceiveValue(null);
+                    Toast.makeText(MainActivity.this,
+                        "بازکردن انتخاب‌گر فایل ناموفق بود",
+                        Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+            }
+
             @Override
             public void onShowCustomView(
                 View view, CustomViewCallback callback) {
@@ -507,7 +545,7 @@ public class MainActivity extends Activity {
             "<p>WebGL2 در موتور مرورگر آزمایش شده است.</p>" +
             "<a style='color:#ff6937' href='https://get.webgl.org/webgl2/'>" +
             "آزمایش WebGL2</a></div>" +
-            "<p style='margin-top:45px;color:#a0a6b4'>SuperBrowser X 0.2</p>" +
+            "<p style='margin-top:45px;color:#a0a6b4'>SuperBrowser X 1.0.0</p>" +
             "</body></html>";
 
         tab.url = "";
@@ -588,6 +626,180 @@ public class MainActivity extends Activity {
         switchTab(currentTab);
     }
 
+
+    private SharedPreferences savedData() {
+        return getSharedPreferences("superbrowser_saved_data", MODE_PRIVATE);
+    }
+
+    private void saveHistory(String title, String url) {
+        if (url == null || url.isEmpty() ||
+            url.startsWith("https://superbrowserx.local/")) return;
+
+        try {
+            org.json.JSONArray old = new org.json.JSONArray(
+                savedData().getString("history", "[]"));
+            org.json.JSONArray next = new org.json.JSONArray();
+
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("title", title == null || title.isEmpty() ? url : title);
+            entry.put("url", url);
+            next.put(entry);
+
+            for (int i = 0; i < old.length() && next.length() < 100; i++) {
+                org.json.JSONObject item = old.optJSONObject(i);
+                if (item == null || url.equals(item.optString("url"))) continue;
+                next.put(item);
+            }
+
+            savedData().edit().putString("history", next.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void addBookmark() {
+        BrowserTab tab = getCurrentTab();
+        if (tab == null || tab.url == null || tab.url.isEmpty() ||
+            tab.url.startsWith("https://superbrowserx.local/")) {
+            Toast.makeText(this, "صفحه فعلی نشانی معتبری ندارد",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+            org.json.JSONArray items = new org.json.JSONArray(
+                savedData().getString("bookmarks", "[]"));
+
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject item = items.optJSONObject(i);
+                if (item != null && tab.url.equals(item.optString("url"))) {
+                    Toast.makeText(this, "این صفحه قبلاً نشانک شده است",
+                        Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("title", tab.title);
+            entry.put("url", tab.url);
+            items.put(entry);
+
+            savedData().edit().putString("bookmarks", items.toString()).apply();
+            Toast.makeText(this, "نشانک ذخیره شد",
+                Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "ذخیره نشانک ناموفق بود",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showSavedItems(boolean bookmarks) {
+        String key = bookmarks ? "bookmarks" : "history";
+        String heading = bookmarks ? "نشانک‌ها" : "تاریخچه";
+
+        try {
+            org.json.JSONArray items = new org.json.JSONArray(
+                savedData().getString(key, "[]"));
+
+            if (items.length() == 0) {
+                Toast.makeText(this, heading + " خالی است",
+                    Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            String[] names = new String[items.length()];
+            String[] urls = new String[items.length()];
+
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject item = items.optJSONObject(i);
+                if (item == null) {
+                    names[i] = "مورد نامعتبر";
+                    urls[i] = "";
+                } else {
+                    names[i] = item.optString("title", "صفحه وب");
+                    urls[i] = item.optString("url", "");
+                }
+            }
+
+            android.app.AlertDialog.Builder builder =
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle(heading)
+                    .setItems(names, (dialog, which) -> {
+                        if (!urls[which].isEmpty()) navigate(urls[which]);
+                    })
+                    .setNegativeButton("بستن", null);
+
+            if (!bookmarks) {
+                builder.setNeutralButton("پاک‌کردن تاریخچه",
+                    (dialog, which) -> {
+                        savedData().edit().remove("history").apply();
+                        Toast.makeText(this, "تاریخچه پاک شد",
+                            Toast.LENGTH_SHORT).show();
+                    });
+            }
+
+            builder.show();
+        } catch (Exception e) {
+            Toast.makeText(this, "خواندن اطلاعات ذخیره‌شده ناموفق بود",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean recoverCrashedTab(BrowserTab tab, WebView crashedView) {
+        int index = tabs.indexOf(tab);
+        if (index < 0) return true;
+
+        String restoreUrl = tab.url;
+        boolean wasCurrent = index == currentTab;
+
+        if (fullscreenView != null && fullscreenOwnerTab == index) {
+            exitFullscreen();
+        }
+
+        if (crashedView.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) crashedView.getParent())
+                .removeView(crashedView);
+        }
+
+        tabs.remove(index);
+        tab.web = null;
+
+        try {
+            crashedView.stopLoading();
+            crashedView.destroy();
+        } catch (Exception ignored) {
+        }
+
+        if (index < currentTab) {
+            currentTab--;
+        } else if (index == currentTab) {
+            currentTab = Math.min(index, tabs.size() - 1);
+        }
+
+        if (tabs.isEmpty()) {
+            currentTab = -1;
+            createTab(true);
+        } else {
+            switchTab(currentTab);
+            if (wasCurrent) {
+                createTab(false);
+                BrowserTab replacement = getCurrentTab();
+                if (replacement != null) {
+                    if (restoreUrl != null && !restoreUrl.isEmpty()) {
+                        replacement.url = restoreUrl;
+                        replacement.web.loadUrl(restoreUrl);
+                    } else {
+                        loadHome(replacement);
+                    }
+                }
+            }
+        }
+
+        Toast.makeText(this,
+            "پردازش صفحه متوقف شد؛ تب بازیابی شد",
+            Toast.LENGTH_LONG).show();
+        return true;
+    }
+
     private void showMenu() {
         PopupMenu menu = new PopupMenu(this, root.getChildAt(0));
 
@@ -598,6 +810,9 @@ public class MainActivity extends Activity {
         menu.getMenu().add("بستن تب فعلی");
         menu.getMenu().add("اطلاعات مرورگر");
         menu.getMenu().add("مدیریت دانلودها");
+        menu.getMenu().add("افزودن نشانک");
+        menu.getMenu().add("نشانک‌ها");
+        menu.getMenu().add("تاریخچه");
         menu.getMenu().add("آزمایشگاه GPU");
         menu.getMenu().add("بنچمارک سه‌بعدی");
 
@@ -625,6 +840,15 @@ public class MainActivity extends Activity {
                 case "مدیریت دانلودها":
                     showDownloads();
                     break;
+                case "افزودن نشانک":
+                    addBookmark();
+                    break;
+                case "نشانک‌ها":
+                    showSavedItems(true);
+                    break;
+                case "تاریخچه":
+                    showSavedItems(false);
+                    break;
                 case "آزمایشگاه GPU":
                     showGpuDiagnostics();
                     break;
@@ -634,7 +858,7 @@ public class MainActivity extends Activity {
                 case "اطلاعات مرورگر":
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("SuperBrowser X")
-                        .setMessage("نسخه 0.5\nموتور: Android WebView\nآزمایش WebGL2 در دسترس است.")
+                        .setMessage("نسخه 1.0.0\nموتور: Android WebView\nآزمایش WebGL2 در دسترس است.")
                         .setPositiveButton("باشه", null).show();
                     break;
             }
@@ -1407,6 +1631,31 @@ canvas.addEventListener('webglcontextlost',e=>{
         }
     }
 
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode != FILE_CHOOSER_REQUEST) return;
+
+        if (fileChooserCallback == null) return;
+
+        ValueCallback<Uri[]> callback = fileChooserCallback;
+        WebChromeClient.FileChooserParams params = activeFileChooserParams;
+        fileChooserCallback = null;
+        activeFileChooserParams = null;
+
+        Uri[] results = null;
+        if (params != null) {
+            try {
+                results = params.parseResult(resultCode, data);
+            } catch (Exception ignored) {
+                results = null;
+            }
+        }
+        callback.onReceiveValue(results);
+    }
+
     @Override
     public void onBackPressed() {
         if (fullscreenView != null) {
@@ -1424,6 +1673,11 @@ canvas.addEventListener('webglcontextlost',e=>{
 
     @Override
     protected void onDestroy() {
+        if (fileChooserCallback != null) {
+            fileChooserCallback.onReceiveValue(null);
+            fileChooserCallback = null;
+            activeFileChooserParams = null;
+        }
         if (fullscreenView != null) {
             exitFullscreen();
         }
