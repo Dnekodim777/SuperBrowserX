@@ -598,6 +598,8 @@ public class MainActivity extends Activity {
         menu.getMenu().add("بستن تب فعلی");
         menu.getMenu().add("اطلاعات مرورگر");
         menu.getMenu().add("مدیریت دانلودها");
+        menu.getMenu().add("آزمایشگاه GPU");
+        menu.getMenu().add("بنچمارک سه‌بعدی");
 
         menu.setOnMenuItemClickListener(item -> {
             String title = item.getTitle().toString();
@@ -622,6 +624,12 @@ public class MainActivity extends Activity {
                     break;
                 case "مدیریت دانلودها":
                     showDownloads();
+                    break;
+                case "آزمایشگاه GPU":
+                    showGpuDiagnostics();
+                    break;
+                case "بنچمارک سه‌بعدی":
+                    runGpuBenchmark();
                     break;
                 case "اطلاعات مرورگر":
                     new android.app.AlertDialog.Builder(this)
@@ -844,6 +852,408 @@ public class MainActivity extends Activity {
                 .setMessage(result == null ? "آزمایش ناموفق" : result)
                 .setPositiveButton("باشه", null).show();
         });
+    }
+
+
+    private void showGpuDiagnostics() {
+        BrowserTab tab = getCurrentTab();
+        if (tab == null) return;
+
+        String js =
+            "(function(){" +
+            "var out=[];" +
+            "var c=document.createElement('canvas');" +
+            "var gl=c.getContext('webgl2');" +
+            "var version='ناموجود';" +
+            "var renderer='نامشخص';" +
+            "var vendor='نامشخص';" +
+            "var extensions=[];" +
+            "if(gl){" +
+            "version=gl.getParameter(gl.VERSION);" +
+            "renderer=gl.getParameter(gl.RENDERER);" +
+            "vendor=gl.getParameter(gl.VENDOR);" +
+            "var dbg=gl.getExtension('WEBGL_debug_renderer_info');" +
+            "if(dbg){" +
+            "renderer=gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);" +
+            "vendor=gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);" +
+            "}" +
+            "extensions=gl.getSupportedExtensions()||[];" +
+            "}" +
+            "var c1=document.createElement('canvas');" +
+            "var gl1=c1.getContext('webgl');" +
+            "out.push('WebGL2: '+(gl?'پشتیبانی می‌شود':'در دسترس نیست'));" +
+            "out.push('WebGL1: '+(gl1?'پشتیبانی می‌شود':'در دسترس نیست'));" +
+            "out.push('نسخه گرافیک: '+version);" +
+            "out.push('GPU Renderer: '+renderer);" +
+            "out.push('GPU Vendor: '+vendor);" +
+            "if(gl){" +
+            "out.push('حداکثر اندازه بافت: '+gl.getParameter(gl.MAX_TEXTURE_SIZE));" +
+            "out.push('حداکثر Renderbuffer: '+gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));" +
+            "out.push('حداکثر Viewport: '+gl.getParameter(gl.MAX_VIEWPORT_DIMS).join(' x '));" +
+            "out.push('تعداد افزونه‌های WebGL: '+extensions.length);" +
+            "out.push('Float Color Buffer: '+(!!gl.getExtension('EXT_color_buffer_float')?'بله':'خیر'));" +
+            "out.push('Timer Query: '+(!!gl.getExtension('EXT_disjoint_timer_query_webgl2')?'بله':'خیر'));" +
+            "}" +
+            "out.push('WebGPU API: '+(navigator.gpu?'موجود':'در دسترس نیست'));" +
+            "out.push('تعداد هسته‌های گزارش‌شده: '+(navigator.hardwareConcurrency||'نامشخص'));" +
+            "out.push('حافظه تقریبی مرورگر: '+(navigator.deviceMemory?navigator.deviceMemory+' GB':'نامشخص'));" +
+            "out.push('Pixel Ratio: '+(window.devicePixelRatio||1));" +
+            "out.push('ابعاد صفحه: '+window.innerWidth+' x '+window.innerHeight);" +
+            "out.push('وضعیت صفحه: '+document.visibilityState);" +
+            "return out.join('\\n');" +
+            "})()";
+
+        tab.web.evaluateJavascript(js, result -> {
+            String report = result;
+            try {
+                Object decoded =
+                    new org.json.JSONTokener(result).nextValue();
+                if (decoded instanceof String) {
+                    report = (String) decoded;
+                }
+            } catch (Exception ignored) {
+            }
+
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("آزمایشگاه GPU | SuperBrowser X")
+                .setMessage(report == null ? "دریافت اطلاعات ناموفق بود" : report)
+                .setPositiveButton("باشه", null)
+                .show();
+        });
+    }
+
+
+    private void runGpuBenchmark() {
+        createTab(false);
+        BrowserTab tab = getCurrentTab();
+        if (tab == null) return;
+
+        tab.title = "بنچمارک سه‌بعدی";
+
+        String html = """
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta charset="utf-8">
+<title>SuperBrowser X 3D Benchmark</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1019;color:#fff;font-family:sans-serif;overflow:hidden}
+#stage{position:absolute;inset:0;width:100%;height:100%;display:block}
+#panel{position:absolute;top:12px;left:12px;right:12px;padding:14px;background:#171f2dcc;border:1px solid #39465c;border-radius:16px;backdrop-filter:blur(8px)}
+h2{margin:0 0 8px;color:#ff7848;font-size:18px}
+#status{font-size:14px;color:#dce5f5;line-height:1.8}
+#metrics{font-size:13px;color:#9fb2ce;line-height:1.8}
+button{margin-top:10px;border:0;border-radius:12px;background:#ff6937;color:white;padding:12px 22px;font-size:15px;font-weight:bold}
+#result{white-space:pre-line;font-size:13px;line-height:1.9;margin-top:8px;color:#dce5f5}
+#hint{font-size:11px;color:#9aa8bb;margin-top:7px}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="panel">
+<h2>آزمایش عملکرد سه‌بعدی</h2>
+<div id="status">آماده اجرای آزمون WebGL2</div>
+<div id="metrics">مدت: ۶۰ ثانیه | وضوح: متناسب با صفحه</div>
+<button id="start">شروع آزمون</button>
+<div id="result"></div>
+<div id="hint">هنگام آزمون این تب را باز نگه دار و از برنامه خارج نشو.</div>
+</div>
+<script>
+(function(){
+const canvas=document.getElementById('stage');
+const status=document.getElementById('status');
+const metrics=document.getElementById('metrics');
+const result=document.getElementById('result');
+const startButton=document.getElementById('start');
+
+const gl=canvas.getContext('webgl2',{
+  alpha:false,antialias:true,depth:true,
+  stencil:false,preserveDrawingBuffer:false,
+  powerPreference:'high-performance'
+});
+
+if(!gl){
+  status.textContent='WebGL2 در این صفحه در دسترس نیست.';
+  startButton.disabled=true;
+  return;
+}
+
+const vs=`#version 300 es
+precision highp float;
+in vec3 aPosition;
+in vec3 aColor;
+in vec3 aOffset;
+in float aPhase;
+uniform float uTime;
+out vec3 vColor;
+void main(){
+  vec3 p=aPosition*0.17;
+  float ax=uTime*0.72+aPhase;
+  float ay=uTime*0.91+aPhase*1.31;
+  float y=p.y*cos(ax)-p.z*sin(ax);
+  float z=p.y*sin(ax)+p.z*cos(ax);
+  p.y=y;p.z=z;
+  float x=p.x*cos(ay)-p.z*sin(ay);
+  z=p.x*sin(ay)+p.z*cos(ay);
+  p.x=x;p.z=z;
+  float depth=4.8+aOffset.z+p.z;
+  gl_Position=vec4(
+    (p.x+aOffset.x)*1.35,
+    (p.y+aOffset.y)*1.35,
+    (p.z+aOffset.z)*0.18,
+    depth
+  );
+  vColor=aColor*(0.78+0.22*abs(sin(aPhase+uTime)));
+}`;
+const fs=`#version 300 es
+precision highp float;
+in vec3 vColor;
+out vec4 fragColor;
+void main(){fragColor=vec4(vColor,1.0);}`;
+
+function shader(type,source){
+  const sh=gl.createShader(type);
+  gl.shaderSource(sh,source);
+  gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)){
+    throw new Error(gl.getShaderInfoLog(sh)||'Shader compile error');
+  }
+  return sh;
+}
+
+let program;
+try{
+  program=gl.createProgram();
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));
+  gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
+    throw new Error(gl.getProgramInfoLog(program)||'Program link error');
+  }
+}catch(e){
+  status.textContent='خطای آماده‌سازی گرافیک: '+e.message;
+  startButton.disabled=true;
+  return;
+}
+
+gl.useProgram(program);
+
+const faces=[
+ [0,1,2,3,[1.0,0.25,0.12]],
+ [5,4,7,6,[0.15,0.65,1.0]],
+ [4,0,3,7,[0.25,1.0,0.55]],
+ [1,5,6,2,[1.0,0.75,0.18]],
+ [3,2,6,7,[0.75,0.3,1.0]],
+ [4,5,1,0,[0.2,0.85,0.9]]
+];
+const corners=[
+ [-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1],
+ [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1]
+];
+const positions=[],colors=[];
+faces.forEach(f=>{
+  [0,1,2,0,2,3].forEach(i=>{
+    positions.push(...corners[f[i]]);
+    colors.push(...f[4]);
+  });
+});
+
+function bufferData(data){
+  const b=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,b);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
+  return b;
+}
+function attribute(name,size,data,divisor){
+  const loc=gl.getAttribLocation(program,name);
+  bufferData(data);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0);
+  if(divisor) gl.vertexAttribDivisor(loc,1);
+}
+
+attribute('aPosition',3,positions,0);
+attribute('aColor',3,colors,0);
+
+const instanceBuffer=gl.createBuffer();
+const phaseLoc=gl.getAttribLocation(program,'aPhase');
+const offsetLoc=gl.getAttribLocation(program,'aOffset');
+const timeLoc=gl.getUniformLocation(program,'uTime');
+
+function setInstances(count){
+  const cols=Math.ceil(Math.sqrt(count*1.7));
+  const rows=Math.ceil(count/cols);
+  const data=[];
+  for(let i=0;i<count;i++){
+    const col=i%cols;
+    const row=Math.floor(i/cols);
+    const x=(col-(cols-1)/2)*0.40;
+    const y=((rows-1)/2-row)*0.40;
+    const z=((i%5)-2)*0.16;
+    const phase=i*0.371;
+    data.push(x,y,z,phase);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER,instanceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);
+
+  gl.enableVertexAttribArray(offsetLoc);
+  gl.vertexAttribPointer(offsetLoc,3,gl.FLOAT,false,16,0);
+  gl.vertexAttribDivisor(offsetLoc,1);
+
+  gl.enableVertexAttribArray(phaseLoc);
+  gl.vertexAttribPointer(phaseLoc,1,gl.FLOAT,false,16,12);
+  gl.vertexAttribDivisor(phaseLoc,1);
+}
+
+function resize(){
+  const dpr=Math.min(window.devicePixelRatio||1,1.5);
+  const w=Math.max(1,Math.floor(canvas.clientWidth*dpr));
+  const h=Math.max(1,Math.floor(canvas.clientHeight*dpr));
+  if(canvas.width!==w||canvas.height!==h){
+    canvas.width=w;canvas.height=h;
+    gl.viewport(0,0,w,h);
+  }
+}
+window.addEventListener('resize',resize);
+resize();
+
+gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.CULL_FACE);
+gl.clearColor(0.035,0.055,0.09,1);
+
+const counts=[120,400,900];
+const stageNames=['سبک','متوسط','سنگین'];
+const stageDuration=20000;
+let running=false,raf=0;
+let stage=0,stageStart=0,lastFrame=0;
+let frames=0,longFrames=0;
+let frameTimes=[],bucketFrames=0,bucketStart=0,minFps=Infinity;
+let reports=[];
+
+function resetStage(now){
+  frames=0;
+  longFrames=0;
+  frameTimes=[];
+  bucketFrames=0;
+  bucketStart=now;
+  minFps=Infinity;
+  setInstances(counts[stage]);
+  status.textContent='مرحله '+(stage+1)+'/3: بار '+stageNames[stage]+' ('+counts[stage]+' مکعب)';
+}
+
+function finishStage(){
+  const sorted=frameTimes.slice().sort((a,b)=>a-b);
+  const p95=sorted.length?sorted[Math.min(sorted.length-1,Math.floor(sorted.length*0.95))]:0;
+  const avg=frames/(stageDuration/1000);
+  reports.push(
+    stageNames[stage]+': میانگین '+avg.toFixed(1)+' FPS'
+    +' | کمینه '+(Number.isFinite(minFps)?minFps.toFixed(1):'نامشخص')+' FPS'
+    +' | P95 '+p95.toFixed(1)+' ms'
+    +' | فریم طولانی '+longFrames
+  );
+}
+
+function complete(){
+  running=false;
+  cancelAnimationFrame(raf);
+  startButton.disabled=false;
+  startButton.textContent='اجرای دوباره';
+  status.textContent='آزمون کامل شد';
+  metrics.textContent='WebGL2 | '+canvas.width+'×'+canvas.height;
+  result.textContent=reports.join('\\n');
+}
+
+function frame(now){
+  if(!running)return;
+
+  while(now-stageStart>=stageDuration && running){
+    finishStage();
+    stage++;
+    if(stage>=3){
+      complete();
+      return;
+    }
+    stageStart+=stageDuration;
+    resetStage(stageStart);
+  }
+
+  if(lastFrame){
+    const delta=now-lastFrame;
+    if(delta>0){
+      frames++;
+      bucketFrames++;
+      frameTimes.push(delta);
+      if(frameTimes.length>4000)frameTimes.shift();
+      if(delta>33.3)longFrames++;
+    }
+  }
+  lastFrame=now;
+
+  if(now-bucketStart>=1000){
+    const elapsed=now-bucketStart;
+    const fps=bucketFrames*1000/elapsed;
+    minFps=Math.min(minFps,fps);
+    bucketFrames=0;
+    bucketStart=now;
+    metrics.textContent=
+      'FPS تقریبی: '+fps.toFixed(1)
+      +' | فریم: '+frames
+      +' | بار: '+counts[stage]
+      +' | '+canvas.width+'×'+canvas.height;
+  }
+
+  resize();
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniform1f(timeLoc,(now-stageStart)/1000);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,36,counts[stage]);
+
+  raf=requestAnimationFrame(frame);
+}
+
+startButton.addEventListener('click',()=>{
+  if(running)return;
+  reports=[];
+  stage=0;
+  lastFrame=0;
+  stageStart=performance.now();
+  running=true;
+  startButton.disabled=true;
+  startButton.textContent='آزمون در حال اجرا...';
+  result.textContent='';
+  resetStage(stageStart);
+  raf=requestAnimationFrame(frame);
+});
+
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden && running){
+    running=false;
+    cancelAnimationFrame(raf);
+    status.textContent='آزمون متوقف شد؛ تب در پس‌زمینه قرار گرفت.';
+    startButton.disabled=false;
+    startButton.textContent='شروع دوباره';
+  }
+});
+
+canvas.addEventListener('webglcontextlost',e=>{
+  e.preventDefault();
+  running=false;
+  cancelAnimationFrame(raf);
+  status.textContent='اتصال گرافیکی WebGL از دست رفت؛ آزمون متوقف شد.';
+  startButton.disabled=false;
+  startButton.textContent='شروع دوباره';
+});
+})();
+</script>
+</body>
+</html>
+""";
+
+        tab.web.loadDataWithBaseURL(
+            "https://superbrowserx.local/benchmark/",
+            html, "text/html", "UTF-8", null
+        );
     }
 
     private void exitFullscreen() {
