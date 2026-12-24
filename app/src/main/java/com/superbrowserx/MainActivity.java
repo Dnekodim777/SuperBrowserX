@@ -1,6 +1,13 @@
 package com.superbrowserx;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.database.Cursor;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -34,6 +41,7 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     private int fullscreenOwnerTab = -1;
     private int savedSystemUiVisibility;
+    private final Handler downloadHandler = new Handler(Looper.getMainLooper());
 
     private static class BrowserTab {
         WebView web;
@@ -107,7 +115,8 @@ public class MainActivity extends Activity {
 
         // Address bar
         LinearLayout addressRow = horizontal();
-        addressRow.setPadding(10, 5, 10, 9);
+        addressRow.setPadding(8, 5, 8, 9);
+        addressRow.setGravity(Gravity.CENTER_VERTICAL);
 
         address = new EditText(this);
         address.setSingleLine(true);
@@ -116,6 +125,9 @@ public class MainActivity extends Activity {
         address.setHintTextColor(MUTED);
         address.setHint("جستجو یا وارد کردن نشانی");
         address.setPadding(15, 0, 15, 0);
+        address.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        address.setIncludeFontPadding(false);
+        address.setMinWidth(0);
         address.setBackground(shape(PANEL, 24));
         address.setSelectAllOnFocus(true);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -139,7 +151,9 @@ public class MainActivity extends Activity {
             return false;
         });
 
-        root.addView(addressRow);
+        root.addView(addressRow,
+            new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 58));
 
         // Tabs
         tabStrip = horizontal();
@@ -194,6 +208,61 @@ public class MainActivity extends Activity {
 
         BrowserTab tab = new BrowserTab(web);
         tabs.add(tab);
+
+        web.setDownloadListener((url, userAgent, contentDisposition,
+                                 mimeType, contentLength) -> {
+            try {
+                Uri uri = Uri.parse(url);
+                String scheme = uri.getScheme();
+                if (scheme == null ||
+                    !(scheme.equalsIgnoreCase("http") ||
+                      scheme.equalsIgnoreCase("https"))) {
+                    Toast.makeText(this, "نشانی دانلود معتبر نیست",
+                        Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                DownloadManager manager =
+                    (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+
+                String filename = URLUtil.guessFileName(
+                    url, contentDisposition, mimeType);
+
+                filename = filename.replace('/', '_')
+                    .replace('\\', '_')
+                    .replace(':', '_');
+
+                DownloadManager.Request request =
+                    new DownloadManager.Request(uri);
+
+                request.setTitle(filename);
+                request.setDescription("SuperBrowser X");
+                request.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS, filename);
+
+                if (mimeType != null && !mimeType.isEmpty()) {
+                    request.setMimeType(mimeType);
+                }
+                if (userAgent != null && !userAgent.isEmpty()) {
+                    request.addRequestHeader("User-Agent", userAgent);
+                }
+
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) {
+                    request.addRequestHeader("Cookie", cookie);
+                }
+
+                long id = manager.enqueue(request);
+                Toast.makeText(this, "دانلود آغاز شد: " + filename,
+                    Toast.LENGTH_LONG).show();
+
+            } catch (Exception e) {
+                Toast.makeText(this, "شروع دانلود ناموفق بود: " +
+                    e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -528,6 +597,7 @@ public class MainActivity extends Activity {
         menu.getMenu().add("آزمایش WebGL2");
         menu.getMenu().add("بستن تب فعلی");
         menu.getMenu().add("اطلاعات مرورگر");
+        menu.getMenu().add("مدیریت دانلودها");
 
         menu.setOnMenuItemClickListener(item -> {
             String title = item.getTitle().toString();
@@ -550,10 +620,13 @@ public class MainActivity extends Activity {
                 case "بستن تب فعلی":
                     closeCurrentTab();
                     break;
+                case "مدیریت دانلودها":
+                    showDownloads();
+                    break;
                 case "اطلاعات مرورگر":
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("SuperBrowser X")
-                        .setMessage("نسخه 0.2\nموتور: Android WebView\nآزمایش WebGL2 در دسترس است.")
+                        .setMessage("نسخه 0.5\nموتور: Android WebView\nآزمایش WebGL2 در دسترس است.")
                         .setPositiveButton("باشه", null).show();
                     break;
             }
@@ -561,6 +634,198 @@ public class MainActivity extends Activity {
         });
 
         menu.show();
+    }
+
+
+    private String formatDownloadSize(long bytes) {
+        if (bytes < 0) return "نامشخص";
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024)
+            return String.format(Locale.getDefault(), "%.1f KB",
+                bytes / 1024.0);
+        return String.format(Locale.getDefault(), "%.1f MB",
+            bytes / (1024.0 * 1024.0));
+    }
+
+    private void showDownloads() {
+        DownloadManager manager =
+            (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(16, 12, 16, 12);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+
+        final android.app.AlertDialog dialog =
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("مدیریت دانلودها")
+                .setView(scroll)
+                .setPositiveButton("بستن", null)
+                .create();
+
+        final Runnable[] refresh = new Runnable[1];
+
+        refresh[0] = () -> {
+            if (!dialog.isShowing()) return;
+
+            list.removeAllViews();
+            Cursor cursor = null;
+            boolean found = false;
+
+            try {
+                cursor = manager.query(new DownloadManager.Query());
+
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        found = true;
+
+                        long id = cursor.getLong(cursor.getColumnIndexOrThrow(
+                            DownloadManager.COLUMN_ID));
+                        String title = cursor.getString(
+                            cursor.getColumnIndexOrThrow(
+                                DownloadManager.COLUMN_TITLE));
+                        int status = cursor.getInt(cursor.getColumnIndexOrThrow(
+                            DownloadManager.COLUMN_STATUS));
+                        long downloaded = cursor.getLong(
+                            cursor.getColumnIndexOrThrow(
+                                DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                        long total = cursor.getLong(
+                            cursor.getColumnIndexOrThrow(
+                                DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+
+                        String state;
+                        if (status == DownloadManager.STATUS_PENDING)
+                            state = "در صف دانلود";
+                        else if (status == DownloadManager.STATUS_RUNNING)
+                            state = "در حال دانلود";
+                        else if (status == DownloadManager.STATUS_PAUSED)
+                            state = "متوقف موقت";
+                        else if (status == DownloadManager.STATUS_SUCCESSFUL)
+                            state = "تکمیل شده";
+                        else
+                            state = "ناموفق یا لغوشده";
+
+                        LinearLayout item = new LinearLayout(this);
+                        item.setOrientation(LinearLayout.VERTICAL);
+                        item.setPadding(12, 12, 12, 12);
+                        item.setBackground(shape(PANEL, 16));
+
+                        TextView name = text(
+                            title == null ? "فایل دانلودی" : title,
+                            14, WHITE);
+                        name.setGravity(Gravity.START);
+                        item.addView(name);
+
+                        String sizeText = formatDownloadSize(downloaded)
+                            + " از " + formatDownloadSize(total);
+
+                        TextView details = text(
+                            state + " | " + sizeText, 12, MUTED);
+                        details.setGravity(Gravity.START);
+                        item.addView(details);
+
+                        if (status == DownloadManager.STATUS_RUNNING ||
+                            status == DownloadManager.STATUS_PENDING ||
+                            status == DownloadManager.STATUS_PAUSED) {
+
+                            ProgressBar progress = new ProgressBar(
+                                this, null,
+                                android.R.attr.progressBarStyleHorizontal);
+
+                            if (total > 0) {
+                                progress.setIndeterminate(false);
+                                progress.setMax(100);
+                                progress.setProgress((int) Math.min(
+                                    100, downloaded * 100 / total));
+                            } else {
+                                progress.setIndeterminate(true);
+                            }
+                            item.addView(progress);
+
+                            TextView cancel = button("لغو دانلود", () -> {
+                                manager.remove(id);
+                                Toast.makeText(this, "دانلود لغو شد",
+                                    Toast.LENGTH_SHORT).show();
+                                downloadHandler.post(refresh[0]);
+                            });
+                            item.addView(cancel);
+                        }
+
+                        if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                            TextView open = button("بازکردن فایل", () -> {
+                                try {
+                                    Uri fileUri =
+                                        manager.getUriForDownloadedFile(id);
+                                    if (fileUri == null) {
+                                        Toast.makeText(this,
+                                            "فایل پیدا نشد",
+                                            Toast.LENGTH_SHORT).show();
+                                        return;
+                                    }
+
+                                    String mime = cursorMime(manager, id);
+                                    Intent intent = new Intent(
+                                        Intent.ACTION_VIEW);
+                                    intent.setDataAndType(fileUri,
+                                        mime == null ? "*/*" : mime);
+                                    intent.addFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    startActivity(intent);
+                                } catch (Exception e) {
+                                    Toast.makeText(this,
+                                        "برنامه‌ای برای بازکردن فایل پیدا نشد",
+                                        Toast.LENGTH_LONG).show();
+                                }
+                            });
+                            item.addView(open);
+                        }
+
+                        LinearLayout.LayoutParams params =
+                            new LinearLayout.LayoutParams(-1, -2);
+                        params.setMargins(0, 0, 0, 10);
+                        list.addView(item, params);
+                    }
+                }
+            } catch (Exception e) {
+                TextView error = text("خطا در خواندن دانلودها",
+                    14, WHITE);
+                list.addView(error);
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+
+            if (!found) {
+                TextView empty = text("هنوز فایلی دانلود نشده است",
+                    14, MUTED);
+                list.addView(empty);
+            }
+
+            downloadHandler.postDelayed(refresh[0], 900);
+        };
+
+        dialog.setOnDismissListener(d ->
+            downloadHandler.removeCallbacks(refresh[0]));
+
+        dialog.show();
+        refresh[0].run();
+    }
+
+    private String cursorMime(DownloadManager manager, long id) {
+        Cursor c = null;
+        try {
+            c = manager.query(new DownloadManager.Query().setFilterById(id));
+            if (c != null && c.moveToFirst()) {
+                int index = c.getColumnIndex(
+                    DownloadManager.COLUMN_MEDIA_TYPE);
+                if (index >= 0) return c.getString(index);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
     }
 
     private void testWebGL2() {
@@ -634,6 +899,7 @@ public class MainActivity extends Activity {
             tab.web.destroy();
         }
         tabs.clear();
+        downloadHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 }
