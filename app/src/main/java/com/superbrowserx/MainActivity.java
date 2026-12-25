@@ -1672,6 +1672,22 @@ canvas.addEventListener('webglcontextlost',e=>{
     }
 
     @Override
+    public void onConfigurationChanged(
+        android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+
+        if (root != null) root.requestLayout();
+        if (webContainer != null) webContainer.requestLayout();
+
+        BrowserTab tab = getCurrentTab();
+        if (tab != null && tab.web != null) {
+            tab.web.requestLayout();
+        }
+
+        getWindow().getDecorView().requestLayout();
+    }
+
+    @Override
     protected void onDestroy() {
         if (fileChooserCallback != null) {
             fileChooserCallback.onReceiveValue(null);
