@@ -1,4 +1,3 @@
-cat > patch_desktop_mode.py << 'PY_EOF'
 from pathlib import Path
 import sys, shutil
 from datetime import datetime
@@ -103,4 +102,3 @@ if s.count("{") != s.count("}"):
 main.write_text(s)
 print("[SUCCESS] Desktop mode added")
 print("[BACKUP] " + str(main) + ".bak_desktop_" + stamp)
-PY_EOF

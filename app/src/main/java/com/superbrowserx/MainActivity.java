@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
     private int fullscreenOwnerTab = -1;
     private int savedSystemUiVisibility;
     private final Handler downloadHandler = new Handler(Looper.getMainLooper());
+    private boolean desktopMode = false;
+    private String defaultUA = null;
     private static final int FILE_CHOOSER_REQUEST = 7101;
     private ValueCallback<Uri[]> fileChooserCallback;
     private WebChromeClient.FileChooserParams activeFileChooserParams;
@@ -100,6 +102,8 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(BG);
 
         buildInterface();
+        desktopMode = savedData().getBoolean("desktop_mode", false);
+        defaultUA = WebSettings.getDefaultUserAgent(this);
         createTab(true);
     }
 
@@ -415,6 +419,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final String DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+    private void applyUserAgent(WebView web) {
+        if (web == null) return;
+        WebSettings s = web.getSettings();
+        if (desktopMode) {
+            s.setUserAgentString(DESKTOP_UA);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            s.setInitialScale(100);
+            s.setSupportZoom(true);
+            s.setBuiltInZoomControls(true);
+            s.setDisplayZoomControls(false);
+        } else {
+            if (defaultUA != null) s.setUserAgentString(defaultUA);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            s.setInitialScale(0);
+            s.setSupportZoom(false);
+            s.setBuiltInZoomControls(false);
+        }
+    }
+
     private void configureWebView(WebView web) {
         WebSettings settings = web.getSettings();
 
@@ -435,6 +463,7 @@ public class MainActivity extends Activity {
         web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         web.setBackgroundColor(BG);
 
+        applyUserAgent(web);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
     }
 
@@ -823,6 +852,7 @@ public class MainActivity extends Activity {
         menu.getMenu().add("تاریخچه");
         menu.getMenu().add("آزمایشگاه GPU");
         menu.getMenu().add("بنچمارک سه‌بعدی");
+        menu.getMenu().add("حالت دسکتاپ");
         menu.getMenu().add("گیم‌پد بازی");
         menu.getMenu().add("ذخیره مجموعه بازی از JSON");
         menu.getMenu().add("محل ذخیره مجموعه‌های بازی");
@@ -883,6 +913,17 @@ public class MainActivity extends Activity {
                             .setMessage(gameAssetCache.getRoot().getAbsolutePath()
                                 + "\nحداکثر ۲۰ مجموعه مستقل")
                             .setPositiveButton("باشه", null).show();
+                    break;
+                case "حالت دسکتاپ":
+                    desktopMode = !desktopMode;
+                    savedData().edit().putBoolean("desktop_mode", desktopMode).apply();
+                    for (BrowserTab t : tabs) {
+                        if (t != null && t.web != null) {
+                            applyUserAgent(t.web);
+                            t.web.reload();
+                        }
+                    }
+                    Toast.makeText(this, "حالت دسکتاپ: " + (desktopMode ? "روشن" : "خاموش"), Toast.LENGTH_SHORT).show();
                     break;
                 case "اطلاعات مرورگر":
                     new android.app.AlertDialog.Builder(this)
