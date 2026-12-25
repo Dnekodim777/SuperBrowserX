@@ -429,7 +429,6 @@ public class MainActivity extends Activity {
             s.setUserAgentString(DESKTOP_UA);
             s.setUseWideViewPort(true);
             s.setLoadWithOverviewMode(true);
-            s.setInitialScale(100);
             s.setSupportZoom(true);
             s.setBuiltInZoomControls(true);
             s.setDisplayZoomControls(false);
@@ -437,7 +436,6 @@ public class MainActivity extends Activity {
             if (defaultUA != null) s.setUserAgentString(defaultUA);
             s.setUseWideViewPort(true);
             s.setLoadWithOverviewMode(true);
-            s.setInitialScale(0);
             s.setSupportZoom(false);
             s.setBuiltInZoomControls(false);
         }
