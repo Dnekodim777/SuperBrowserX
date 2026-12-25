@@ -24,6 +24,8 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import java.util.ArrayList;
 import java.util.Locale;
+import android.app.AlertDialog;
+import android.text.InputType;
 
 public class MainActivity extends Activity {
 
@@ -35,6 +37,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout root, tabStrip;
     private FrameLayout webContainer;
+    private GamepadOverlay gamepadOverlay;
+    private GameAssetCache gameAssetCache;
     private EditText address;
     private TextView tabCounter, pageStatus;
     private final ArrayList<BrowserTab> tabs = new ArrayList<>();
@@ -207,6 +211,8 @@ public class MainActivity extends Activity {
 
         root.addView(bottom);
         setContentView(root);
+        gamepadOverlay = new GamepadOverlay(this, webContainer);
+        gameAssetCache = new GameAssetCache(this);
     }
 
     private void createTab(boolean showHome) {
@@ -354,6 +360,7 @@ public class MainActivity extends Activity {
                 }
 
                 fullscreenView = view;
+                if (gamepadOverlay != null) gamepadOverlay.hideForFullscreen();
                 fullscreenCallback = callback;
                 fullscreenOwnerTab = tabs.indexOf(tab);
 
@@ -454,6 +461,7 @@ public class MainActivity extends Activity {
 
         webContainer.addView(tab.web,
             new FrameLayout.LayoutParams(-1, -1));
+        if (gamepadOverlay != null) gamepadOverlay.attach(tab.web);
 
         address.setText(tab.url);
         tabCounter.setText(String.valueOf(tabs.size()));
@@ -815,6 +823,9 @@ public class MainActivity extends Activity {
         menu.getMenu().add("تاریخچه");
         menu.getMenu().add("آزمایشگاه GPU");
         menu.getMenu().add("بنچمارک سه‌بعدی");
+        menu.getMenu().add("گیم‌پد بازی");
+        menu.getMenu().add("ذخیره مجموعه بازی از JSON");
+        menu.getMenu().add("محل ذخیره مجموعه‌های بازی");
 
         menu.setOnMenuItemClickListener(item -> {
             String title = item.getTitle().toString();
@@ -855,6 +866,24 @@ public class MainActivity extends Activity {
                 case "بنچمارک سه‌بعدی":
                     runGpuBenchmark();
                     break;
+                case "گیم‌پد بازی": {
+                    BrowserTab active = getCurrentTab();
+                    if (gamepadOverlay != null)
+                        gamepadOverlay.setVisible(!gamepadOverlay.isVisible(),
+                            active == null ? null : active.web);
+                    break;
+                }
+                case "ذخیره مجموعه بازی از JSON":
+                    showGameManifestDialog();
+                    break;
+                case "محل ذخیره مجموعه‌های بازی":
+                    if (gameAssetCache != null)
+                        new AlertDialog.Builder(this)
+                            .setTitle("حافظه بازی‌ها")
+                            .setMessage(gameAssetCache.getRoot().getAbsolutePath()
+                                + "\nحداکثر ۲۰ مجموعه مستقل")
+                            .setPositiveButton("باشه", null).show();
+                    break;
                 case "اطلاعات مرورگر":
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("SuperBrowser X")
@@ -868,6 +897,24 @@ public class MainActivity extends Activity {
         menu.show();
     }
 
+
+    private void showGameManifestDialog() {
+        EditText input = new EditText(this);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setMinLines(6);
+        input.setTextSize(12);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setHint("{\"name\":\"Bodycam\",\"files\":[{\"url\":\"https://host/file.bin\",\"path\":\"file.bin\"}]}");
+        new AlertDialog.Builder(this)
+            .setTitle("فهرست فایل‌های بازی")
+            .setMessage("برای ذخیره کامل، manifest باید همه فایل‌های بازی را داشته باشد. دریافت در پس‌زمینه انجام می‌شود.")
+            .setView(input)
+            .setNegativeButton("لغو", null)
+            .setPositiveButton("شروع", (d, w) -> {
+                if (gameAssetCache != null)
+                    gameAssetCache.importManifest(input.getText().toString());
+            }).show();
+    }
 
     private String formatDownloadSize(long bytes) {
         if (bytes < 0) return "نامشخص";
@@ -1625,6 +1672,7 @@ canvas.addEventListener('webglcontextlost',e=>{
 
         root.setVisibility(View.VISIBLE);
         webContainer.setVisibility(View.VISIBLE);
+        if (gamepadOverlay != null) gamepadOverlay.showAfterFullscreen();
 
         if (callback != null) {
             callback.onCustomViewHidden();
